@@ -1,0 +1,16 @@
+.env
+
+# SQLite (anywhere in repo)
+*.db
+*.db-shm
+*.db-wal
+
+# Frigate /config bind mount: runtime data and secrets (commit frigate/config/config.yml only)
+frigate/config/backup_config.yaml
+frigate/config/go2rtc_homekit.yml
+frigate/config/model_cache/
+frigate/config/.jwt_secret
+frigate/config/.exports
+frigate/config/.vacuum
+frigate/config/.timeline
+frigate/config/.search_stats.json
