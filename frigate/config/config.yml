@@ -39,7 +39,8 @@ cameras:
       enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/101
+        - path: 
+            rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/101
           roles:
             - detect
             - record
@@ -54,7 +55,8 @@ cameras:
       enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/101
+        - path: 
+            rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/101
           roles:
             - detect
             - record
@@ -69,11 +71,14 @@ cameras:
       enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/101
+        - path: 
+            rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/101
           roles:
             - detect
             - record
 
+    objects: {}
+    zones: {}
   cam_04:
     detect:
       enabled: true
@@ -84,8 +89,10 @@ cameras:
       enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101
+        - path: 
+            rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101
           roles:
             - detect
             - record
+    zones: {}
 version: 0.17-0

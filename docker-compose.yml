@@ -17,7 +17,7 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - ./frigate/config:/config
-      - ${FRIGATE_MEDIA_PATH:-/media/user/Morpheus_ext01/frigate}:/media/frigate
+      - ${FRIGATE_MEDIA_PATH:-/media/user/Morpheus_ext011/frigate}:/media/frigate
       - type: tmpfs
         target: /tmp/cache
         tmpfs:
