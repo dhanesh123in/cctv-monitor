@@ -5,7 +5,10 @@
 *.db-shm
 *.db-wal
 
-# Frigate /config bind mount: runtime data and secrets (commit frigate/config/config.yml only)
+# Frigate /config bind mount: live config, runtime data, and secrets
+# (commit frigate/config.yml.example only)
+frigate/config/config.yml
+frigate/config/*.pem
 frigate/config/backup_config.yaml
 frigate/config/go2rtc_homekit.yml
 frigate/config/model_cache/
@@ -14,3 +17,9 @@ frigate/config/.exports
 frigate/config/.vacuum
 frigate/config/.timeline
 frigate/config/.search_stats.json
+
+# TLS private keys and generated certs (keep ca.cnf / server.cnf as templates)
+frigate/certs/*.key
+frigate/certs/*.crt
+frigate/certs/*.srl
+frigate/certs/live/

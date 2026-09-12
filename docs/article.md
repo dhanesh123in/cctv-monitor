@@ -1,6 +1,6 @@
 ---
 title: Building a Self-Hosted CCTV System with Frigate
-subtitle: A Docker-based NVR for four RTSP cameras, local object detection, and motion recording on external storage
+subtitle: A Docker-based NVR for four RTSP cameras, local object detection, and continuous recording on external storage
 tags:
   - Self-Hosting
   - Home Security
@@ -16,6 +16,8 @@ repo: https://github.com/dhanesh123in/cctv-monitor
 
 *How to replace cloud camera subscriptions with a Docker-based NVR that records on your own hardware, detects objects locally, and keeps footage off someone else's servers.*
 
+The running config for everything below is **[cctv-monitor on GitHub](https://github.com/dhanesh123in/cctv-monitor)**. This article is the why; the README in that repo is the operator runbook.
+
 ---
 
 ## The problem with "smart" cameras
@@ -26,7 +28,7 @@ Cloud recordings disappear when you cancel the subscription. Privacy policies ch
 
 The alternative is a network video recorder you own, on hardware you control, with recordings stored on a drive you can unplug and take with you. No recurring bill. No vendor lock-in.
 
-This article walks through **cctv-monitor** — a small Docker Compose project that runs [Frigate](https://github.com/blakeblackshear/frigate) as a self-hosted NVR for four LAN RTSP cameras, with CPU-based object detection and motion-triggered recording to an external drive.
+**cctv-monitor** is a small Docker Compose project that runs [Frigate](https://github.com/blakeblackshear/frigate) as a self-hosted NVR for four LAN RTSP cameras, with CPU-based object detection, go2rtc restreaming, and seven-day continuous recording to an external drive.
 
 ---
 
@@ -35,31 +37,33 @@ This article walks through **cctv-monitor** — a small Docker Compose project t
 Frigate sits in a sweet spot between DIY scripts and enterprise VMS software. It:
 
 - Ingests RTSP streams from IP cameras on your LAN
-- Runs object detection (person, car, dog, etc.) locally
-- Records clips based on motion or detected objects — not 24/7 wall-to-wall video
-- Exposes a web UI for live view, timeline scrubbing, and event review
+- Restreams them once through go2rtc so live view, detection, and recording share the same camera connections
+- Runs object detection (person, dog, cat, and so on) locally
+- Records continuously, with extra retention around motion, then exposes a web UI for live view, timeline scrubbing, and event review
 - Integrates with Home Assistant, MQTT, and tools like Double Take for face recognition
 
 For a home lab or small property, it is the most mature self-hosted option available. The CPU-only path means you do not need a Coral TPU or NVIDIA GPU to get started — though you can add hardware acceleration later.
 
-This project targets Frigate **0.17** (`ghcr.io/blakeblackshear/frigate:stable`) and keeps the stack deliberately small: one Compose service, one config file, and environment variables for secrets.
+This project targets Frigate **0.17** (`ghcr.io/blakeblackshear/frigate:stable`) and keeps the stack small: one Compose service, one config file, environment variables for secrets, and a local TLS certificate for the authenticated UI.
 
 ---
 
 ## Architecture at a glance
 
-Three pieces make up the deployment:
+go2rtc sits in front of the cameras. The browser watches go2rtc; Frigate records and detects from go2rtc. The cameras see one RTSP client per stream, not one per UI tab.
 
 ```
-┌─────────────────┐     RTSP      ┌──────────────────┐
-│  IP Cameras     │──────────────▶│  Frigate         │
-│  (LAN)          │               │  (Docker)        │
-└─────────────────┘               │                  │
-                                  │  • Motion detect │
-                                  │  • Object detect │
-                                  │  • Recording     │
+┌─────────────┐   RTSP 101/102    ┌──────────────────┐      MSE / WebRTC
+│  IP cameras │──────────────────▶│  go2rtc          │──────────────────▶ browser
+│  (LAN)      │                   │  (inside Frigate)│                    Live / Talk
+└─────────────┘                   └────────┬─────────┘
+                                           │ rtsp://127.0.0.1:8554
+                                           ▼
+                                  ┌──────────────────┐
+                                  │  Frigate ffmpeg  │
+                                  │  • Record (101)  │
+                                  │  • Detect (102)  │
                                   └────────┬─────────┘
-                                           │
                                            ▼
                                   ┌──────────────────┐
                                   │  External drive  │
@@ -71,23 +75,29 @@ Three pieces make up the deployment:
 |------|---------|
 | `docker-compose.yml` | Frigate service, ports, `shm_size`, volumes |
 | `.env` | Secrets and host paths (create from `.env.example`; not committed) |
-| `frigate/config/config.yml` | Camera definitions, detection settings, retention rules |
+| `frigate/config.yml.example` | Public Frigate config template (copy to `frigate/config/config.yml`) |
+| `frigate/config/config.yml` | Live cameras, go2rtc, detection, retention, TLS (gitignored) |
+| `frigate/certs/` | Local CA templates plus live certs mounted at `/etc/letsencrypt/live/frigate` |
 
-Frigate's config directory is bind-mounted into the container at `/config`. Recordings land on an external drive — in this setup, `/media/user/Morpheus_ext01/frigate` on the host, mounted at `/media/frigate` inside the container — keeping the SQLite database and video files off the boot disk.
+Frigate's config directory is bind-mounted at `/config`. Recordings land on an external drive via `FRIGATE_MEDIA_PATH` (for example `/media/frigate` on the host → `/media/frigate` in the container), keeping video off the boot disk.
 
 ---
 
 ## Camera compatibility: EZVIZ and Hikvision-style RTSP
 
-The four cameras in this project use EZVIZ/Hikvision-compatible firmware, which exposes a standard RTSP path on port 554:
+The four cameras in this deployment use EZVIZ/Hikvision-compatible firmware. RTSP on port 554 looks like this:
 
 ```
 rtsp://admin:password@192.168.1.101:554/Streaming/Channels/101
 ```
 
-Channel `101` is the main high-resolution stream; `102` is typically the sub-stream. Each camera (`cam_01` through `cam_04`) ingests a single stream with both `detect` and `record` roles assigned to it.
+Channel `101` is the main high-resolution stream (here HEVC ~2304×1296 @ 15 fps). Channel `102` is the sub-stream (768×432). **Record** uses `101`; **detect** uses `102` at **5 fps**.
 
-Detection runs at **1280×720** and **5 fps** — enough for reliable person and vehicle detection without overwhelming a CPU-only host. If your firmware uses a different RTSP path, change only that camera's entry in `frigate/config/config.yml`; the rest of the config stays the same.
+Consumer firmware often allows only one or two simultaneous RTSP clients. If Live in the web UI opens a second session on the same channel, the recorder can drop. Restreaming through go2rtc avoids that: the UI never talks to the camera directly.
+
+Live view has three named streams per camera: **Main** (listen-only HD), **Sub**, and **Talk**. Two-way talk is advertised on `102` for cam_01–03 and on `101` for cam_04; pick **Talk** when you need the browser microphone.
+
+If your firmware uses a different RTSP path, change only that camera's go2rtc URLs in `frigate/config/config.yml`.
 
 ---
 
@@ -103,54 +113,57 @@ detectors:
     type: cpu
 ```
 
-It is slower and uses more power than dedicated hardware, but requires nothing beyond the host machine. With four cameras at 720p/5fps tracking people, cars, trucks, buses, bicycles, motorcycles, dogs, and cats, it is workable on a modest home server. When detection latency becomes noticeable, a Coral USB accelerator is the usual upgrade.
+Detection runs on the sub-stream at 768×432 / 5 fps, tracking **person**, **dog**, and **cat**. That is enough for a doorway or yard without decoding four 3MP HEVC mains on the CPU. When detection latency becomes noticeable, a Coral USB accelerator is the usual upgrade.
 
-### Motion-based recording, 7-day retention
+### Restream once with go2rtc
 
-Continuous recording fills disks fast. Frigate's motion-triggered recording captures context around events without storing hours of empty footage:
+Direct ffmpeg-to-camera URLs mean every Live viewer is another RTSP client. go2rtc holds the camera sessions; Frigate records and detects from `rtsp://127.0.0.1:8554/<stream>` with `preset-rtsp-restream`. Audio is copied (`preset-record-generic-audio-copy`) instead of re-encoded to AAC, which keeps ffmpeg from choking on bad camera timestamps.
+
+WebRTC ICE candidates live under `go2rtc.webrtc.candidates` in the config. Put the Frigate host's LAN IP on port 8555. Add a Tailscale IP too if you watch cameras over MagicDNS.
+
+### Continuous recording, 7-day retention
+
+Motion-only recording looks tidy on disk and confusing on the Review timeline. This setup keeps both:
 
 ```yaml
 record:
   enabled: true
+  continuous:
+    days: 7
   motion:
     days: 7
 ```
 
-Seven days is long enough to review a missed delivery or investigate something that happened mid-week, while keeping storage growth predictable on the external drive.
+Seven days of wall-to-wall footage plus motion-tagged events is enough to review a missed delivery without depending on the detector to have fired. Plan on tens of gigabytes per day across four HEVC mains; that is why recordings sit on the external drive.
 
-Snapshots are disabled for now (`snapshots: enabled: false`) to reduce disk churn; the recording timeline is the primary review surface.
+Snapshots stay off (`snapshots: enabled: false`) so the timeline remains the primary review surface.
 
 ### Secrets in `.env`, not in Git
 
-Camera passwords and host paths live in `.env`, which is listed in `.gitignore`. Frigate substitutes environment variables directly in the config:
+Camera passwords and host paths live in `.env`, which is listed in `.gitignore`. Frigate substitutes environment variables in the config:
 
 ```yaml
 rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/101
 ```
 
-Each camera gets its own trio of variables (`FRIGATE_CAMERA_01_HOST`, `FRIGATE_CAMERA_01_RTSP_USER`, `FRIGATE_CAMERA_01_RTSP_PASSWORD`, and so on through `04`). The repository stays shareable; credentials stay on the host.
+Each camera has `FRIGATE_CAMERA_NN_HOST`, `_RTSP_USER`, and `_RTSP_PASSWORD`. The repository stays shareable; credentials stay on the host.
 
-### External storage from day one
+### TLS on port 8971
 
-The Compose file mounts the recording path explicitly:
+Port **5000** is Frigate's unauthenticated HTTP UI (mapped via `FRIGATE_UI_PORT`). Port **8971** is the authenticated HTTPS UI. Two-way talk needs HTTPS: browsers block the microphone on `http://`.
 
-```yaml
-volumes:
-  - ${FRIGATE_MEDIA_PATH:-/media/user/Morpheus_ext01/frigate}:/media/frigate
-```
+Compose mounts `frigate/certs/live` to `/etc/letsencrypt/live/frigate` (`fullchain.pem` + `privkey.pem`). Generate those from the committed `ca.cnf` / `server.cnf` templates (edit host names and IPs first). Clients must trust the `ca.crt` you generate. On macOS, import it into the **System** keychain — Chrome ignores login-keychain trust. Until that CA is imported, HTTPS shows as "not private" even though TLS is working. The [README](https://github.com/dhanesh123in/cctv-monitor) has the exact `security add-trusted-cert` command.
 
-Video is heavy. Binding recordings to a dedicated external mount avoids filling the root filesystem and makes it straightforward to swap or expand storage without touching the container config.
+### MQTT deferred; local extras on
 
-### MQTT and integrations deferred
-
-Frigate can publish detection events to MQTT for Home Assistant automations and pair with [Double Take](https://github.com/jakowenko/double-take) for face recognition. MQTT is off in this configuration:
+MQTT is off:
 
 ```yaml
 mqtt:
   enabled: false
 ```
 
-The core loop — ingest, detect, record, review — works without it. Home Assistant notifications, automated lighting, and named-person alerts can be layered on once the foundation is stable.
+Home Assistant automations can wait. Semantic search and a custom person sub-label classifier are enabled in this config; face recognition and LPR are not.
 
 ---
 
@@ -160,11 +173,16 @@ The core loop — ingest, detect, record, review — works without it. Home Assi
 
 - Docker and Docker Compose
 - Four cameras reachable on the LAN with RTSP enabled
-- An external drive or large partition for recordings
+- An external drive or large partition for continuous recordings
 
 ### Steps
 
-1. Clone the repository and enter the directory.
+1. Clone [cctv-monitor](https://github.com/dhanesh123in/cctv-monitor) and enter the directory:
+
+   ```bash
+   git clone https://github.com/dhanesh123in/cctv-monitor.git
+   cd cctv-monitor
+   ```
 
 2. Copy the environment template and edit it:
 
@@ -172,35 +190,45 @@ The core loop — ingest, detect, record, review — works without it. Home Assi
    cp .env.example .env
    ```
 
-   Set `FRIGATE_MEDIA_PATH`, `FRIGATE_UI_PORT`, timezone (`TZ`), and per-camera RTSP hosts, users, and passwords.
+   Set `FRIGATE_MEDIA_PATH`, `FRIGATE_UI_PORT`, `FRIGATE_TLS_PORT`, timezone (`TZ`), and per-camera RTSP hosts, users, and passwords.
 
-3. Create the host recording directory:
+3. Copy the Frigate config template and set WebRTC candidates to this machine's IPs:
 
    ```bash
-   mkdir -p "${FRIGATE_MEDIA_PATH:-/media/user/Morpheus_ext01/frigate}"
+   cp frigate/config.yml.example frigate/config/config.yml
    ```
 
-4. Start Frigate:
+4. Create the host recording directory:
+
+   ```bash
+   mkdir -p "${FRIGATE_MEDIA_PATH:-/media/frigate}"
+   ```
+
+5. Put TLS files at `frigate/certs/live/fullchain.pem` and `frigate/certs/live/privkey.pem` (generate from `frigate/certs/ca.cnf` / `server.cnf` after editing host names and IPs, or copy an existing pair). Compose bind-mounts that folder into the container.
+
+6. Start Frigate:
 
    ```bash
    docker compose up -d
    ```
 
-5. Open the UI at `http://<host>:<FRIGATE_UI_PORT>` (default port **5000**).
+7. Open HTTP at `http://<host>:<FRIGATE_UI_PORT>` (default **5000**) or HTTPS at `https://<host>:8971`.
 
 On first launch, check container logs for Frigate's generated admin password:
 
-   ```bash
-   docker compose logs frigate | grep -i password
-   ```
+```bash
+docker compose logs frigate | grep -i password
+```
+
+If that password is lost, set `auth.reset_admin_password: true`, restart, read the new password from the logs, then remove the flag.
 
 ### Config file location
 
-The config file must be **`frigate/config/config.yml`**, not `frigate/config.yml` at the repo root. Only the `frigate/config/` directory is bind-mounted to `/config` inside the container. Placing the file anywhere else means Frigate starts with a blank or default config and none of your cameras appear.
+The config file must be **`frigate/config/config.yml`**, not `frigate/config.yml` at the repo root. Only the `frigate/config/` directory is bind-mounted to `/config`. Placing the file anywhere else means Frigate starts with a blank config and none of your cameras appear.
 
 ### Applying changes
 
-- Edit `frigate/config/config.yml` for retention, objects, detect resolution/fps, or RTSP paths, then `docker compose restart frigate`.
+- Edit `frigate/config/config.yml` for retention, objects, go2rtc, or detect settings, then `docker compose restart frigate`.
 - Edit `.env` for secrets and host-only settings.
 - Recreate the container after Compose changes (image, volumes, `shm_size`, ports):
 
@@ -212,15 +240,13 @@ The config file must be **`frigate/config/config.yml`**, not `frigate/config.yml
 
 ## Using the Frigate UI
 
-Once the container is healthy and cameras are connected, the web UI at port 5000 provides four main areas:
+**Live view** — Grid of `cam_01`–`cam_04`. Use **Main** for the HD listen-only feed. Use **Talk** over HTTPS when you need the camera speaker; allow the browser microphone.
 
-**Live view** — A grid of all four cameras (`cam_01`–`cam_04`) with real-time streams restreamed through go2rtc. Useful for confirming RTSP credentials and checking field of view after mounting.
+**Review** — Timeline of recorded segments. With continuous recording enabled, the bar should be solid for the last seven days; colored overlays mark motion and detections.
 
-**Events** — A filterable list of motion and object-detection events. Each entry shows the detected label (person, car, etc.), timestamp, and camera name. Clicking an event opens a clip with bounding boxes overlaid on the detected object.
+**Explore** — Search footage by object type, camera, and time. CPU detection at 5 fps means a few seconds of latency between a real-world event and its appearance in the list.
 
-**Review** — A timeline interface for scrubbing through recorded segments. Motion recordings appear as colored blocks; gaps indicate periods with no motion. This is the primary tool for answering "what happened Tuesday afternoon?"
-
-**Explore** — Search and filter recorded footage by object type, camera, and time range. With CPU detection at 5 fps, expect a few seconds of latency between a real-world event and its appearance in the event list.
+Hourly preview files are generated as Frigate runs. Restarts can leave gaps in older preview thumbnails; new events keep generating going forward.
 
 ---
 
@@ -232,22 +258,16 @@ Running four RTSP streams in Docker requires adequate shared memory. The Compose
 shm_size: "512mb"
 ```
 
-If Frigate logs SHM warnings or streams stutter, increase this value. A 1 GB tmpfs cache at `/tmp/cache` is also configured for transient decode buffers:
-
-```yaml
-- type: tmpfs
-  target: /tmp/cache
-  tmpfs:
-    size: 1000000000
-```
+If Frigate logs SHM warnings or streams stutter, increase this value. A 1 GB tmpfs cache at `/tmp/cache` holds transient decode buffers.
 
 Exposed ports:
 
 | Port | Purpose |
 |------|---------|
-| `FRIGATE_UI_PORT` (default 5000) | Web UI |
+| `FRIGATE_UI_PORT` (default 5000) | Unauthenticated HTTP UI |
+| `FRIGATE_TLS_PORT` (default 8971) | Authenticated HTTPS UI (login + microphone) |
 | 8554 | go2rtc RTSP restream |
-| 8555/tcp, 8555/udp | go2rtc WebRTC live view |
+| 8555/tcp, 8555/udp | go2rtc WebRTC |
 
 ---
 
@@ -255,29 +275,25 @@ Exposed ports:
 
 Self-hosting does not automatically mean secure. Treat these as requirements, not suggestions:
 
-- **Never commit `.env`.** It is gitignored, but double-check before pushing. Rotate camera passwords if they were ever shared or committed by mistake.
+- **Never commit `.env`**, live `config.yml`, notification keys, or TLS private keys. Rotate camera passwords if they were ever shared or committed by mistake.
 - **Keep cameras on a trusted LAN.** Isolate them on a dedicated VLAN if your router supports it.
-- **Do not expose the Frigate UI to the internet** without a reverse proxy, TLS, and strong authentication.
-- **Change default RTSP credentials.** Factory `admin` passwords are well-known; treat them like any other secret.
+- **Do not expose port 5000 to the internet.** Use 8971 (or a reverse proxy) with a strong admin password. Import the local `ca.crt` you generated on clients, or terminate TLS with Tailscale Serve / Caddy.
+- **Change default RTSP credentials.** Factory `admin` passwords are well-known.
 
-Frigate ships with built-in authentication on the web UI. Enable it and use a strong password rather than leaving the interface open on the LAN.
-
-Runtime artifacts — SQLite databases, JWT secrets, model cache, export files — are also gitignored under `frigate/config/` so they never end up in version control alongside your config.
+Runtime artifacts — SQLite databases, JWT secrets, model cache, TLS private keys, export files, and the live Frigate config — are gitignored.
 
 ---
 
 ## What's next
-
-This setup is a foundation. Logical next steps from here:
 
 | Step | What it adds |
 |------|--------------|
 | Enable MQTT | Push detection events to Home Assistant for automations and mobile notifications |
 | Add a Coral TPU | Cut detection latency and CPU load when four cameras at 5 fps become the bottleneck |
 | Integrate Double Take | Face recognition and named-person alerts on top of Frigate's object detections |
-| Reverse proxy (Caddy or Traefik) | TLS-terminated remote access without exposing raw ports |
+| Tailscale Serve | Let's Encrypt on `*.ts.net` so browsers trust HTTPS without importing the local CA |
 
-Each step is incremental. The recording and review loop works today without any of them.
+Each step is incremental. The restream, record, and review loop already works without them.
 
 ---
 
@@ -285,6 +301,6 @@ Each step is incremental. The recording and review loop works today without any 
 
 Cloud camera services optimize for ease of signup, not for ownership. Self-hosting with Frigate inverts that tradeoff: more setup upfront, full control afterward.
 
-If you have RTSP-capable cameras on your network, a spare machine or NAS, and an external drive, you can stand up a capable four-camera NVR in an afternoon. No subscription. No footage leaving your house. Just Docker, a YAML file, and cameras pointing at the world.
+If you have RTSP-capable cameras on your network, a spare machine or NAS, and an external drive, you can stand up a four-camera NVR that restreams live view without dropping recordings, keeps a week of continuous footage on disk you own, and talks back over HTTPS when you need it.
 
-The **cctv-monitor** repository stays small on purpose: `docker-compose.yml`, `frigate/config/config.yml`, and `.env.example`. Everything else is Frigate doing what it does best.
+Clone **[cctv-monitor](https://github.com/dhanesh123in/cctv-monitor)** and start from the README. The repo is Compose, `frigate/config.yml.example`, `.env.example`, and TLS templates. Everything else is Frigate doing what it does best.

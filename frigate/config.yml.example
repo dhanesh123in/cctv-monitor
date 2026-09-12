@@ -1,0 +1,208 @@
+# yaml-language-server: $schema=http://127.0.0.1:9999/api/config/schema.json
+# MQTT off; CPU object detection; continuous + motion recording to /media/frigate
+# Copy this file to frigate/config/config.yml (mounted as /config in the container).
+# Set go2rtc.webrtc.candidates to this machine's LAN (and optional Tailscale) IPs.
+# go2rtc restreams each camera once so live view, detect, and record share
+# a single RTSP connection. Talk streams are separate: EZVIZ advertises the
+# RTSP audio backchannel on 102 for cam_01–03 and on 101 for cam_04.
+
+mqtt:
+  enabled: false
+
+tls:
+  enabled: true
+
+auth:
+  cookie_secure: true
+
+detectors:
+  cpu:
+    type: cpu
+
+objects:
+  track:
+    - person
+    - dog
+    - cat
+
+ffmpeg:
+  output_args:
+    record: preset-record-generic-audio-copy
+
+go2rtc:
+  webrtc:
+    candidates:
+      - 192.168.1.10:8555
+      - stun:8555
+  streams:
+    cam_01:
+      - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/101#backchannel=0
+      - "ffmpeg:cam_01#audio=opus"
+    cam_01_sub:
+      - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/102#backchannel=0
+    cam_01_talk:
+      - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/102
+      - "ffmpeg:cam_01_talk#video=h264#audio=opus"
+    cam_02:
+      - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/101#backchannel=0
+      - "ffmpeg:cam_02#audio=opus"
+    cam_02_sub:
+      - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/102#backchannel=0
+    cam_02_talk:
+      - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/102
+      - "ffmpeg:cam_02_talk#video=h264#audio=opus"
+    cam_03:
+      - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/101#backchannel=0
+      - "ffmpeg:cam_03#audio=opus"
+    cam_03_sub:
+      - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/102#backchannel=0
+    cam_03_talk:
+      - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/102
+      - "ffmpeg:cam_03_talk#video=h264#audio=opus"
+    cam_04:
+      - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101#backchannel=0
+      - "ffmpeg:cam_04#audio=opus"
+    cam_04_sub:
+      - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/102#backchannel=0
+    cam_04_talk:
+      - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101
+      - "ffmpeg:cam_04_talk#video=h264#width=768#height=432#audio=opus"
+
+record:
+  enabled: true
+  continuous:
+    days: 7
+  motion:
+    days: 7
+
+snapshots:
+  enabled: false
+
+cameras:
+  cam_01:
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    motion:
+      enabled: true
+      threshold: 50
+      contour_area: 30
+      improve_contrast: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam_01?video=copy&audio=aac
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/cam_01_sub?video=copy
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    live:
+      streams:
+        Main: cam_01
+        Sub: cam_01_sub
+        Talk: cam_01_talk
+    notifications:
+      enabled: true
+  cam_02:
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    motion:
+      enabled: true
+      threshold: 50
+      contour_area: 30
+      improve_contrast: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam_02?video=copy&audio=aac
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/cam_02_sub?video=copy
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    live:
+      streams:
+        Main: cam_02
+        Sub: cam_02_sub
+        Talk: cam_02_talk
+    notifications:
+      enabled: true
+  cam_03:
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    motion:
+      enabled: true
+      threshold: 50
+      contour_area: 30
+      improve_contrast: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam_03?video=copy&audio=aac
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/cam_03_sub?video=copy
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    live:
+      streams:
+        Main: cam_03
+        Sub: cam_03_sub
+        Talk: cam_03_talk
+    notifications:
+      enabled: true
+  cam_04:
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    motion:
+      enabled: true
+      threshold: 50
+      contour_area: 30
+      improve_contrast: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam_04?video=copy&audio=aac
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/cam_04_sub?video=copy
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    live:
+      streams:
+        Main: cam_04
+        Sub: cam_04_sub
+        Talk: cam_04_talk
+    notifications:
+      enabled: true
+version: 0.17-0
+semantic_search:
+  enabled: true
+  model_size: large
+face_recognition:
+  enabled: false
+  model_size: large
+lpr:
+  enabled: false
+classification:
+  bird:
+    enabled: false
+notifications:
+  enabled: true
+  email: you@example.com

@@ -1,0 +1,22 @@
+[req]
+distinguished_name = dn
+req_extensions = v3_req
+prompt = no
+
+[dn]
+O = cctv-monitor
+CN = frigate.local
+
+[v3_req]
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = @alt_names
+subjectKeyIdentifier = hash
+
+[alt_names]
+DNS.1 = localhost
+DNS.2 = frigate.local
+IP.1 = 127.0.0.1
+IP.2 = 192.168.1.10
+IP.3 = ::1

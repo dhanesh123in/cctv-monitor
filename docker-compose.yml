@@ -7,6 +7,7 @@ services:
     shm_size: "512mb"
     ports:
       - "${FRIGATE_UI_PORT:-5000}:5000"
+      - "${FRIGATE_TLS_PORT:-8971}:8971"
       - "8554:8554"
       - "8555:8555/tcp"
       - "8555:8555/udp"
@@ -17,7 +18,8 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - ./frigate/config:/config
-      - ${FRIGATE_MEDIA_PATH:-/media/user/Morpheus_ext011/frigate}:/media/frigate
+      - ./frigate/certs/live:/etc/letsencrypt/live/frigate:ro
+      - ${FRIGATE_MEDIA_PATH:-/media/frigate}:/media/frigate
       - type: tmpfs
         target: /tmp/cache
         tmpfs:
