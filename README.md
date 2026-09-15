@@ -1,6 +1,8 @@
 # cctv-monitor
 
-Self-hosted [Frigate](https://github.com/blakeblackshear/frigate) NVR in Docker: four LAN RTSP cameras restreamed through go2rtc, CPU object detection, continuous recording on external storage, and HTTPS live view with optional two-way talk. MQTT and extra services (e.g. Double Take) are left for later.
+Self-hosted [Frigate](https://github.com/blakeblackshear/frigate) NVR in Docker: four LAN RTSP cameras restreamed through go2rtc, CPU object detection, continuous recording on external storage, and an HTTPS live UI. MQTT and extra services (e.g. Double Take) are left for later.
+
+Live view is **listen-only**. The cameras send audio to the browser; the browser microphone is not wired through to the camera speakers.
 
 ## Prerequisites
 
@@ -18,6 +20,7 @@ Self-hosted [Frigate](https://github.com/blakeblackshear/frigate) NVR in Docker:
 | `frigate/config/config.yml` | Live Frigate configuration (gitignored; mounted as `/config`) |
 | `frigate/certs/ca.cnf` / `server.cnf` | Templates for a local CA and server cert |
 | `frigate/certs/live/` | `fullchain.pem` + `privkey.pem` mounted into Frigate (gitignored) |
+| `scripts/storage-report.sh` | Disk usage vs 7-day continuous retention |
 
 **Important:** The config file must be **`frigate/config/config.yml`**, not `frigate/config.yml` at the repo root. Only the `frigate/config/` directory is mounted to `/config`.
 
@@ -66,7 +69,7 @@ Self-hosted [Frigate](https://github.com/blakeblackshear/frigate) NVR in Docker:
 | Variable | Meaning |
 |----------|---------|
 | `TZ` | Timezone for logs and UI |
-| `FRIGATE_MEDIA_PATH` | Host path mounted at `/media/frigate` (recordings, clips, etc.) |
+| `FRIGATE_MEDIA_PATH` | Host path mounted at `/media/frigate` (recordings, clips, etc.). Point this at an external drive, not the boot disk. |
 | `FRIGATE_UI_PORT` | Host port mapped to Frigate’s HTTP UI (container port **5000** inside) |
 | `FRIGATE_TLS_PORT` | Host port mapped to the authenticated HTTPS UI (container **8971**) |
 | `FRIGATE_CAMERA_NN_HOST` | Camera IP or hostname (no `http://`, no port) |
@@ -74,29 +77,40 @@ Self-hosted [Frigate](https://github.com/blakeblackshear/frigate) NVR in Docker:
 
 RTSP URLs in `config.yml` use Frigate’s `{FRIGATE_…}` substitution; see [Frigate environment variables](https://docs.frigate.video/configuration/).
 
-WebRTC ICE candidates are **not** read from `.env`. Set them under `go2rtc.webrtc.candidates` in `frigate/config/config.yml` to the Frigate host’s LAN IP and Tailscale IP (port `8555`).
+WebRTC ICE candidates are **not** substituted from `.env`. Copy this host’s LAN (and optional Tailscale) `host:8555` values into `go2rtc.webrtc.candidates` in `frigate/config/config.yml`.
+
+Check recording disk use:
+
+```bash
+./scripts/storage-report.sh
+```
 
 ## How streams are wired
 
-go2rtc opens one RTSP session per camera stream. Frigate then records and detects from `rtsp://127.0.0.1:8554/...` so opening Live in the web UI does not steal the recorder’s camera connection.
+go2rtc opens one RTSP session per camera stream. Frigate then records and detects from `rtsp://127.0.0.1:8554/...` so opening Live in the web UI does not steal the recorder’s camera connection. Record and detect URLs use `#backchannel=0` so they do not hold a camera speaker session.
 
 | Role | Camera channel | Notes |
 |------|----------------|-------|
-| Record | `/Streaming/Channels/101` (main, ~3MP HEVC) | Audio is copied (`preset-record-generic-audio-copy`) |
+| Record | `/Streaming/Channels/101` (main, ~3MP HEVC) | Audio is transcoded to AAC (`preset-record-generic-audio-aac`) |
 | Detect | `/Streaming/Channels/102` (sub, 768×432 @ 5 fps) | CPU detector tracks person, dog, cat |
 | Live **Main** | restream of 101 | Listen-only, full resolution |
-| Live **Talk** | 102 on cam_01–03, 101 on cam_04 | Two-way talk; the speaker backchannel is only advertised on those channels |
+| Live **Sub** | restream of 102 | Listen-only, detect-sized |
+| Live **Talk** | 102 on cam_01–03, 101 on cam_04 | Listen-only extra live stream (same as sub/main for those channels) |
 
 Recording keeps **7 days continuous** and **7 days motion**. Snapshots are off.
+
+Two-way talk (browser mic → camera speaker) is **not enabled**. These EZVIZ/Hikvision-style cameras advertise an RTSP backchannel, but Frigate Live does not play voice on the speaker. Use the vendor app if you need talk-back.
 
 ## Ports and resources
 
 - **HTTP UI:** `FRIGATE_UI_PORT` → container `5000` (no login; keep this off the public internet).
-- **HTTPS UI:** `FRIGATE_TLS_PORT` (default **8971**) → authenticated TLS. Required for the browser microphone.
-- **8554 / 8555:** go2rtc RTSP / WebRTC.
+- **HTTPS UI:** `FRIGATE_TLS_PORT` (default **8971**) → authenticated TLS (`auth.cookie_secure: true`).
+- **8554 / 8555:** go2rtc RTSP / WebRTC (WebRTC is a Live fallback; it is not used for talk-back).
 - **Shared memory:** `shm_size` is **512 MB**; increase if Frigate warns about SHM.
 
-## HTTPS and two-way talk
+## HTTPS
+
+Use HTTPS for the login UI (port **8971**). HTTP on port **5000** has no authentication.
 
 1. Generate a local CA and server cert (see `frigate/certs/ca.cnf` / `server.cnf`), then import **`frigate/certs/ca.crt`** into the client **System** keychain as a trusted SSL root (login-keychain trust is not enough for Chrome on macOS):
 
@@ -105,9 +119,11 @@ Recording keeps **7 days continuous** and **7 days motion**. Snapshots are off.
    ```
 
 2. Quit the browser fully and open `https://<hostname-or-ip>:8971` using a name that is on the certificate SAN (LAN IP, Tailscale IP, or MagicDNS name you put in `frigate/certs/server.cnf` before generating).
-3. Log in as `admin`, open **Live**, select the **Talk** stream, and allow the microphone.
+3. Log in as `admin`, open **Live**, and pick **Main** (HD) or **Sub** / **Talk** as needed.
 
-A self-signed CA will show “connection is not private” until that CA is trusted. Tailscale Serve (Let’s Encrypt on `*.ts.net`) is an alternative if you enable Serve on the tailnet.
+A self-signed CA will show “connection is not private” until that CA is trusted.
+
+**Tailscale Serve** is an alternative: it puts Let’s Encrypt on `*.ts.net` and proxies to Frigate HTTPS on 8971, so clients on the tailnet do not import the local CA. Serve only the UI; do not proxy port 8555 (WebRTC ICE is direct to the host).
 
 ## Changing configuration
 
@@ -129,7 +145,7 @@ A self-signed CA will show “connection is not private” until that CA is trus
 
 - **Never commit `.env`**, `frigate/config/config.yml`, notification keys (`*.pem`), or TLS private keys (`*.key`, `frigate/certs/live/`).
 - Generated certs (`*.crt`) stay local. Commit only `ca.cnf` / `server.cnf` templates.
-- Keep cameras on a trusted LAN; do not expose port **5000** to the internet. Use **8971** (or a reverse proxy) with a strong admin password.
+- Keep cameras on a trusted LAN; do not expose port **5000** to the internet. Use **8971** (or Tailscale Serve / a reverse proxy) with a strong admin password.
 - Rotate camera passwords if they were ever shared or committed by mistake.
 
 ## References

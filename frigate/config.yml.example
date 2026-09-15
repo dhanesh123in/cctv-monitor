@@ -3,8 +3,9 @@
 # Copy this file to frigate/config/config.yml (mounted as /config in the container).
 # Set go2rtc.webrtc.candidates to this machine's LAN (and optional Tailscale) IPs.
 # go2rtc restreams each camera once so live view, detect, and record share
-# a single RTSP connection. Talk streams are separate: EZVIZ advertises the
-# RTSP audio backchannel on 102 for cam_01–03 and on 101 for cam_04.
+# a single RTSP connection. Live has Main, Sub, and Talk; all are listen-only.
+# Record/detect (and any idle extra live stream) should keep #backchannel=0
+# so they do not hold a camera speaker session.
 
 mqtt:
   enabled: false
@@ -27,46 +28,51 @@ objects:
 
 ffmpeg:
   output_args:
-    record: preset-record-generic-audio-copy
+    # Transcode audio to AAC. Copying EZVIZ AAC through go2rtc left ~1 audio
+    # packet per clip and made Review HLS stall on loading spinners.
+    record: preset-record-generic-audio-aac
 
 go2rtc:
   webrtc:
+    listen: ":8555"
     candidates:
       - 192.168.1.10:8555
       - stun:8555
+    filters:
+      candidates: []
   streams:
     cam_01:
       - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/101#backchannel=0
       - "ffmpeg:cam_01#audio=opus"
-    cam_01_sub:
-      - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/102#backchannel=0
     cam_01_talk:
       - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/102
-      - "ffmpeg:cam_01_talk#video=h264#audio=opus"
+      - "ffmpeg:cam_01_talk#audio=opus"
+    cam_01_sub:
+      - rtsp://{FRIGATE_CAMERA_01_RTSP_USER}:{FRIGATE_CAMERA_01_RTSP_PASSWORD}@{FRIGATE_CAMERA_01_HOST}:554/Streaming/Channels/102#backchannel=0
     cam_02:
       - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/101#backchannel=0
       - "ffmpeg:cam_02#audio=opus"
-    cam_02_sub:
-      - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/102#backchannel=0
     cam_02_talk:
       - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/102
-      - "ffmpeg:cam_02_talk#video=h264#audio=opus"
+      - "ffmpeg:cam_02_talk#audio=opus"
+    cam_02_sub:
+      - rtsp://{FRIGATE_CAMERA_02_RTSP_USER}:{FRIGATE_CAMERA_02_RTSP_PASSWORD}@{FRIGATE_CAMERA_02_HOST}:554/Streaming/Channels/102#backchannel=0
     cam_03:
       - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/101#backchannel=0
       - "ffmpeg:cam_03#audio=opus"
-    cam_03_sub:
-      - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/102#backchannel=0
     cam_03_talk:
       - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/102
-      - "ffmpeg:cam_03_talk#video=h264#audio=opus"
+      - "ffmpeg:cam_03_talk#audio=opus"
+    cam_03_sub:
+      - rtsp://{FRIGATE_CAMERA_03_RTSP_USER}:{FRIGATE_CAMERA_03_RTSP_PASSWORD}@{FRIGATE_CAMERA_03_HOST}:554/Streaming/Channels/102#backchannel=0
+    cam_04_talk:
+      - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101
+      - "ffmpeg:cam_04_talk#audio=opus"
     cam_04:
       - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101#backchannel=0
       - "ffmpeg:cam_04#audio=opus"
     cam_04_sub:
       - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/102#backchannel=0
-    cam_04_talk:
-      - rtsp://{FRIGATE_CAMERA_04_RTSP_USER}:{FRIGATE_CAMERA_04_RTSP_PASSWORD}@{FRIGATE_CAMERA_04_HOST}:554/Streaming/Channels/101
-      - "ffmpeg:cam_04_talk#video=h264#width=768#height=432#audio=opus"
 
 record:
   enabled: true

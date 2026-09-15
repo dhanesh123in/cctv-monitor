@@ -55,7 +55,7 @@ go2rtc sits in front of the cameras. The browser watches go2rtc; Frigate records
 ```
 ┌─────────────┐   RTSP 101/102    ┌──────────────────┐      MSE / WebRTC
 │  IP cameras │──────────────────▶│  go2rtc          │──────────────────▶ browser
-│  (LAN)      │                   │  (inside Frigate)│                    Live / Talk
+│  (LAN)      │                   │  (inside Frigate)│                    Live (listen-only)
 └─────────────┘                   └────────┬─────────┘
                                            │ rtsp://127.0.0.1:8554
                                            ▼
@@ -78,6 +78,7 @@ go2rtc sits in front of the cameras. The browser watches go2rtc; Frigate records
 | `frigate/config.yml.example` | Public Frigate config template (copy to `frigate/config/config.yml`) |
 | `frigate/config/config.yml` | Live cameras, go2rtc, detection, retention, TLS (gitignored) |
 | `frigate/certs/` | Local CA templates plus live certs mounted at `/etc/letsencrypt/live/frigate` |
+| `scripts/storage-report.sh` | Disk usage vs 7-day continuous retention |
 
 Frigate's config directory is bind-mounted at `/config`. Recordings land on an external drive via `FRIGATE_MEDIA_PATH` (for example `/media/frigate` on the host → `/media/frigate` in the container), keeping video off the boot disk.
 
@@ -95,7 +96,7 @@ Channel `101` is the main high-resolution stream (here HEVC ~2304×1296 @ 15 fps
 
 Consumer firmware often allows only one or two simultaneous RTSP clients. If Live in the web UI opens a second session on the same channel, the recorder can drop. Restreaming through go2rtc avoids that: the UI never talks to the camera directly.
 
-Live view has three named streams per camera: **Main** (listen-only HD), **Sub**, and **Talk**. Two-way talk is advertised on `102` for cam_01–03 and on `101` for cam_04; pick **Talk** when you need the browser microphone.
+Live view has three named streams per camera: **Main** (HD), **Sub**, and **Talk**. All three are listen-only (camera microphone to the browser). Talk is an extra restream of `102` on cam_01–03 and of `101` on cam_04; it is not two-way. Browser mic → camera speaker is not enabled on this stack.
 
 If your firmware uses a different RTSP path, change only that camera's go2rtc URLs in `frigate/config/config.yml`.
 
@@ -117,9 +118,9 @@ Detection runs on the sub-stream at 768×432 / 5 fps, tracking **person**, **dog
 
 ### Restream once with go2rtc
 
-Direct ffmpeg-to-camera URLs mean every Live viewer is another RTSP client. go2rtc holds the camera sessions; Frigate records and detects from `rtsp://127.0.0.1:8554/<stream>` with `preset-rtsp-restream`. Audio is copied (`preset-record-generic-audio-copy`) instead of re-encoded to AAC, which keeps ffmpeg from choking on bad camera timestamps.
+Direct ffmpeg-to-camera URLs mean every Live viewer is another RTSP client. go2rtc holds the camera sessions; Frigate records and detects from `rtsp://127.0.0.1:8554/<stream>` with `preset-rtsp-restream`. Record audio is transcoded to AAC (`preset-record-generic-audio-aac`). Copying the camera AAC through go2rtc left about one audio packet per clip, which made Review HLS stall on a loading spinner. Record and detect URLs append `#backchannel=0` so they do not occupy a camera speaker session.
 
-WebRTC ICE candidates live under `go2rtc.webrtc.candidates` in the config. Put the Frigate host's LAN IP on port 8555. Add a Tailscale IP too if you watch cameras over MagicDNS.
+WebRTC ICE candidates live under `go2rtc.webrtc.candidates` in the config. Put the Frigate host's LAN IP on port 8555. Add a Tailscale IP too if you watch cameras over MagicDNS. WebRTC is a Live fallback, not talk-back.
 
 ### Continuous recording, 7-day retention
 
@@ -150,9 +151,11 @@ Each camera has `FRIGATE_CAMERA_NN_HOST`, `_RTSP_USER`, and `_RTSP_PASSWORD`. Th
 
 ### TLS on port 8971
 
-Port **5000** is Frigate's unauthenticated HTTP UI (mapped via `FRIGATE_UI_PORT`). Port **8971** is the authenticated HTTPS UI. Two-way talk needs HTTPS: browsers block the microphone on `http://`.
+Port **5000** is Frigate's unauthenticated HTTP UI (mapped via `FRIGATE_UI_PORT`). Port **8971** is the authenticated HTTPS UI (`auth.cookie_secure: true`). Use 8971 (or Tailscale Serve) for login; keep 5000 off the public internet.
 
 Compose mounts `frigate/certs/live` to `/etc/letsencrypt/live/frigate` (`fullchain.pem` + `privkey.pem`). Generate those from the committed `ca.cnf` / `server.cnf` templates (edit host names and IPs first). Clients must trust the `ca.crt` you generate. On macOS, import it into the **System** keychain — Chrome ignores login-keychain trust. Until that CA is imported, HTTPS shows as "not private" even though TLS is working. The [README](https://github.com/dhanesh123in/cctv-monitor) has the exact `security add-trusted-cert` command.
+
+Tailscale Serve is optional remote access: Let's Encrypt on `*.ts.net` proxying to Frigate HTTPS 8971, for tailnet clients only. Do not proxy port 8555; WebRTC ICE stays direct to the host.
 
 ### MQTT deferred; local extras on
 
@@ -240,7 +243,7 @@ The config file must be **`frigate/config/config.yml`**, not `frigate/config.yml
 
 ## Using the Frigate UI
 
-**Live view** — Grid of `cam_01`–`cam_04`. Use **Main** for the HD listen-only feed. Use **Talk** over HTTPS when you need the camera speaker; allow the browser microphone.
+**Live view** — Grid of `cam_01`–`cam_04`. **Main** is the HD listen-only feed. **Sub** and **Talk** are extra listen-only restreams of the sub or main channel. Camera audio plays in the browser; there is no speaker talk-back from this UI.
 
 **Review** — Timeline of recorded segments. With continuous recording enabled, the bar should be solid for the last seven days; colored overlays mark motion and detections.
 
@@ -265,7 +268,7 @@ Exposed ports:
 | Port | Purpose |
 |------|---------|
 | `FRIGATE_UI_PORT` (default 5000) | Unauthenticated HTTP UI |
-| `FRIGATE_TLS_PORT` (default 8971) | Authenticated HTTPS UI (login + microphone) |
+| `FRIGATE_TLS_PORT` (default 8971) | Authenticated HTTPS UI |
 | 8554 | go2rtc RTSP restream |
 | 8555/tcp, 8555/udp | go2rtc WebRTC |
 
@@ -291,7 +294,7 @@ Runtime artifacts — SQLite databases, JWT secrets, model cache, TLS private ke
 | Enable MQTT | Push detection events to Home Assistant for automations and mobile notifications |
 | Add a Coral TPU | Cut detection latency and CPU load when four cameras at 5 fps become the bottleneck |
 | Integrate Double Take | Face recognition and named-person alerts on top of Frigate's object detections |
-| Tailscale Serve | Let's Encrypt on `*.ts.net` so browsers trust HTTPS without importing the local CA |
+| Two-way talk | Browser mic → camera speaker. Not working on this EZVIZ firmware via Frigate; use the vendor app for talk-back |
 
 Each step is incremental. The restream, record, and review loop already works without them.
 
@@ -301,6 +304,6 @@ Each step is incremental. The restream, record, and review loop already works wi
 
 Cloud camera services optimize for ease of signup, not for ownership. Self-hosting with Frigate inverts that tradeoff: more setup upfront, full control afterward.
 
-If you have RTSP-capable cameras on your network, a spare machine or NAS, and an external drive, you can stand up a four-camera NVR that restreams live view without dropping recordings, keeps a week of continuous footage on disk you own, and talks back over HTTPS when you need it.
+If you have RTSP-capable cameras on your network, a spare machine or NAS, and an external drive, you can stand up a four-camera NVR that restreams live view without dropping recordings and keeps a week of continuous footage on disk you own.
 
 Clone **[cctv-monitor](https://github.com/dhanesh123in/cctv-monitor)** and start from the README. The repo is Compose, `frigate/config.yml.example`, `.env.example`, and TLS templates. Everything else is Frigate doing what it does best.
