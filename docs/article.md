@@ -118,7 +118,7 @@ Detection runs on the sub-stream at 768×432 / 5 fps, tracking **person**, **dog
 
 ### Restream once with go2rtc
 
-Direct ffmpeg-to-camera URLs mean every Live viewer is another RTSP client. go2rtc holds the camera sessions; Frigate records and detects from `rtsp://127.0.0.1:8554/<stream>` with `preset-rtsp-restream`. Record audio is transcoded to AAC (`preset-record-generic-audio-aac`). Copying the camera AAC through go2rtc left about one audio packet per clip, which made Review HLS stall on a loading spinner. Record and detect URLs append `#backchannel=0` so they do not occupy a camera speaker session.
+Direct ffmpeg-to-camera URLs mean every Live viewer is another RTSP client. go2rtc holds the camera sessions; Frigate records and detects from `rtsp://127.0.0.1:8554/<stream>` with `preset-rtsp-restream`. go2rtc transcodes AAC (and Opus for WebRTC). Record ffmpeg resamples that AAC while encoding so timestamps cannot drift to a single packet per clip, which is what made Review HLS stall on a loading spinner. Record and detect URLs append `#backchannel=0` so they do not occupy a camera speaker session.
 
 WebRTC ICE candidates live under `go2rtc.webrtc.candidates` in the config. Put the Frigate host's LAN IP on port 8555. Add a Tailscale IP too if you watch cameras over MagicDNS. WebRTC is a Live fallback, not talk-back.
 

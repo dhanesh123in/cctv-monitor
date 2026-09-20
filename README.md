@@ -91,7 +91,7 @@ go2rtc opens one RTSP session per camera stream. Frigate then records and detect
 
 | Role | Camera channel | Notes |
 |------|----------------|-------|
-| Record | `/Streaming/Channels/101` (main, ~3MP HEVC) | Audio is transcoded to AAC (`preset-record-generic-audio-aac`) |
+| Record | `/Streaming/Channels/101` (main, ~3MP HEVC) | Audio is transcoded to AAC with timestamp resample so Review HLS does not stall |
 | Detect | `/Streaming/Channels/102` (sub, 768×432 @ 5 fps) | CPU detector tracks person, dog, cat |
 | Live **Main** | restream of 101 | Listen-only, full resolution |
 | Live **Sub** | restream of 102 | Listen-only, detect-sized |
